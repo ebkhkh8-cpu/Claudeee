@@ -30,7 +30,7 @@ jobs:
                   applicationId "my.bug"
                   minSdk 26
                   targetSdk 35
-                  versionCode 1
+                  versionCode 2
                   versionName "1.0"
               }
           }
@@ -41,7 +41,16 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <queries>
+                  <package android:name="com.google.android.apps.bard"/>
+              </queries>
               <application android:label="Мой жук">
+                  <activity android:name=".AskActivity" android:exported="false"
+                      android:taskAffinity="" android:excludeFromRecents="true"
+                      android:theme="@android:style/Theme.DeviceDefault.Dialog"/>
+                  <activity android:name=".VoiceActivity" android:exported="false"
+                      android:taskAffinity="" android:excludeFromRecents="true"
+                      android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
@@ -99,216 +108,6 @@ jobs:
               }
           }
           EOF
-          cat > app/src/main/java/my/bug/BugView.java <<'EOF'
-          package my.bug;
-
-          import android.content.Context;
-          import android.graphics.Canvas;
-          import android.graphics.Paint;
-          import android.view.View;
-
-          public class BugView extends View {
-              private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-              float step = 0;
-
-              public BugView(Context c) { super(c); }
-
-              @Override
-              protected void onDraw(Canvas c) {
-                  c.scale(getWidth() / 100f, getHeight() / 100f);
-                  float swing = (float) Math.sin(step) * 6;
-                  p.setStyle(Paint.Style.STROKE);
-                  p.setStrokeCap(Paint.Cap.ROUND);
-                  p.setStrokeWidth(5);
-                  p.setColor(0xFF3A2416);
-                  for (int i = 0; i < 3; i++) {
-                      float y = 45 + i * 17;
-                      float s = (i % 2 == 0) ? swing : -swing;
-                      c.drawLine(30, y, 9, y + s, p);
-                      c.drawLine(70, y, 91, y - s, p);
-                  }
-                  c.drawLine(42, 22, 30, 7 + swing / 3, p);
-                  c.drawLine(58, 22, 70, 7 - swing / 3, p);
-                  p.setStyle(Paint.Style.FILL);
-                  c.drawCircle(50, 29, 15, p);
-                  p.setColor(0xFFFF8A1F);
-                  c.drawOval(23, 34, 77, 93, p);
-                  p.setColor(0xFF3A2416);
-                  p.setStrokeWidth(3);
-                  c.drawLine(50, 36, 50, 91, p);
-                  c.drawCircle(37, 55, 5, p);
-                  c.drawCircle(63, 70, 5, p);
-                  p.setColor(0xFFFFFFFF);
-                  c.drawCircle(44, 27, 4, p);
-                  c.drawCircle(56, 27, 4, p);
-              }
-          }
-          EOF
-          cat > app/src/main/java/my/bug/BugService.java <<'EOF'
-          package my.bug;
-
-          import android.app.Notification;
-          import android.app.NotificationChannel;
-          import android.app.NotificationManager;
-          import android.app.Service;
-          import android.content.Intent;
-          import android.content.pm.ServiceInfo;
-          import android.graphics.PixelFormat;
-          import android.os.Build;
-          import android.os.Handler;
-          import android.os.IBinder;
-          import android.os.Looper;
-          import android.util.DisplayMetrics;
-          import android.view.Gravity;
-          import android.view.MotionEvent;
-          import android.view.WindowManager;
-          import android.widget.Button;
-          import android.widget.LinearLayout;
-          import android.widget.Toast;
-          import java.util.Random;
-
-          public class BugService extends Service {
-              private WindowManager wm;
-              private BugView bug;
-              private LinearLayout menu;
-              private WindowManager.LayoutParams pos;
-              private final Handler handler = new Handler(Looper.getMainLooper());
-              private final Random random = new Random();
-              private int size;
-              private float targetX, targetY, downX, downY;
-              private int startX, startY;
-              private boolean held, moved;
-
-              @Override
-              public IBinder onBind(Intent i) { return null; }
-
-              private WindowManager.LayoutParams params(int w, int h) {
-                  WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h,
-                          WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-                  lp.gravity = Gravity.TOP | Gravity.LEFT;
-                  return lp;
-              }
-
-              @Override
-              public int onStartCommand(Intent intent, int flags, int id) {
-                  NotificationChannel ch = new NotificationChannel("bug", "Жук",
-                          NotificationManager.IMPORTANCE_LOW);
-                  getSystemService(NotificationManager.class).createNotificationChannel(ch);
-                  Notification n = new Notification.Builder(this, "bug")
-                          .setContentTitle("Жук гуляет по экрану")
-                          .setSmallIcon(android.R.drawable.star_on).build();
-                  if (Build.VERSION.SDK_INT >= 34) {
-                      startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-                  } else {
-                      startForeground(1, n);
-                  }
-                  if (bug == null) show();
-                  return START_NOT_STICKY;
-              }
-
-              private void show() {
-                  wm = getSystemService(WindowManager.class);
-                  size = (int) (72 * getResources().getDisplayMetrics().density);
-                  bug = new BugView(this);
-                  pos = params(size, size);
-                  pos.x = 100;
-                  pos.y = 300;
-                  targetX = pos.x;
-                  targetY = pos.y;
-                  bug.setOnTouchListener((v, e) -> {
-                      if (e.getAction() == MotionEvent.ACTION_DOWN) {
-                          held = true;
-                          moved = false;
-                          downX = e.getRawX();
-                          downY = e.getRawY();
-                          startX = pos.x;
-                          startY = pos.y;
-                      } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
-                          float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
-                          if (Math.abs(dx) + Math.abs(dy) > 20) moved = true;
-                          if (moved) {
-                              pos.x = startX + (int) dx;
-                              pos.y = startY + (int) dy;
-                              wm.updateViewLayout(bug, pos);
-                          }
-                      } else {
-                          held = false;
-                          targetX = pos.x;
-                          targetY = pos.y;
-                          if (!moved && e.getAction() == MotionEvent.ACTION_UP) toggleMenu();
-                      }
-                      return true;
-                  });
-                  wm.addView(bug, pos);
-                  handler.post(walk);
-              }
-
-              private final Runnable walk = new Runnable() {
-                  @Override
-                  public void run() {
-                      if (!held && menu == null) {
-                          DisplayMetrics m = getResources().getDisplayMetrics();
-                          float dx = targetX - pos.x, dy = targetY - pos.y;
-                          float dist = (float) Math.hypot(dx, dy);
-                          if (dist < 8) {
-                              if (random.nextInt(40) == 0) {
-                                  targetX = random.nextInt(Math.max(1, m.widthPixels - size));
-                                  targetY = random.nextInt(Math.max(1, m.heightPixels - size * 2));
-                              }
-                          } else {
-                              pos.x += Math.round(dx / dist * 6);
-                              pos.y += Math.round(dy / dist * 6);
-                              bug.setRotation((float) Math.toDegrees(Math.atan2(dy, dx)) + 90);
-                              bug.step += 0.8f;
-                              bug.invalidate();
-                              wm.updateViewLayout(bug, pos);
-                          }
-                      }
-                      handler.postDelayed(this, 30);
-                  }
-              };
-
-              private void toggleMenu() {
-                  if (menu != null) {
-                      wm.removeView(menu);
-                      menu = null;
-                      return;
-                  }
-                  menu = new LinearLayout(this);
-                  menu.setOrientation(LinearLayout.VERTICAL);
-                  for (String name : new String[]{"Написать", "Голос", "Скриншот", "Закрыть меню", "Убрать жука"}) {
-                      Button b = new Button(this);
-                      b.setText(name);
-                      b.setOnClickListener(v -> {
-                          if (name.equals("Убрать жука")) {
-                              stopSelf();
-                          } else {
-                              if (!name.equals("Закрыть меню"))
-                                  Toast.makeText(this, "Добавим в следующей версии", Toast.LENGTH_SHORT).show();
-                              toggleMenu();
-                          }
-                      });
-                      menu.addView(b);
-                  }
-                  WindowManager.LayoutParams lp = params(WindowManager.LayoutParams.WRAP_CONTENT,
-                          WindowManager.LayoutParams.WRAP_CONTENT);
-                  lp.gravity = Gravity.CENTER;
-                  wm.addView(menu, lp);
-              }
-
-              @Override
-              public void onDestroy() {
-                  handler.removeCallbacksAndMessages(null);
-                  if (menu != null) wm.removeView(menu);
-                  if (bug != null) wm.removeView(bug);
-                  super.onDestroy();
-              }
-          }
-          EOF
-      - name: Build
-        run: gradle :app:assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          mkdir -p app/src/main/res/drawable-nodpi/
+          base64 -d > app/src/main/res/drawable-nodpi/bug_sprite.png <<'BUGPNG'
+          iVBORw0KGgoAAAANSUhEUgAABgAAAATgCAYAAAAxNYnAAAABCGlDQ1BJQ0MgUHJvZmlsZQAAeJxjYGA8wQAELAYMDLl5JUVB7k4KEZFRCuwPGBiBEAwSk4sLGHADoKpv1yBqL+viUYcLcKakFicD6Q9ArFIEtBxopAiQLZIOYWuA2EkQtg2IXV5SUAJkB4DYRSFBzkB2CpCtkY7ETkJiJxcUgdT3ANk2uTmlyQh3M/Ck5oUGA2kOIJZhKGYIYnBncAL5H6IkfxEDg8VXBgbmCQixpJkMDNtbGRgkbiHEVBYwMPC3MDBsO48QQ4RJQWJRIliIBYiZ0tIYGD4tZ2DgjWRgEL7AwMAVDQsIHG5TALvNnSEfCNMZchhSgSKeDHkMyQx6QJYRgwGDIYMZAKbWPz9HbOBQAAEAAElEQVR42uz9aXPjypK2az4eAKVUKnNNu+pt67etv/f//0PdbaftnKpde6+1UqmJJMK9PwQCBEFQpObpvsyYSlEkgwQxekS4W0QIAAAAAAAAAAB8LIlFAAAAAAAAAADAx0MHAAAAAAAAAAAAHxAdAAAAAAAAAAAAfEB0AAAAAAAAAAAA8AHRAQAAAAAAAAAAwAdEBwAAAAAAAAAAAB8QHQAAAAAAAAAAAHxALYsAeD0RwUIAAAAAAAC4g5mxEIAHYgYAAAAAAAAAAAAfEB0AAAAAAAAAAAB8QHQAAAAAAAAAAADwAdEBAAAAAAAAAADAB0QHAAAAAAAAAAAAH1DLIgAAAAAAAADwVkXE7P1mxsIBDmAGAAAAAAAAAAAAH5Dt60ED8Hym2x3bIQAAAAAAwLxjR/ozIwDYxQwAAAAAAAAAAAA+IGoAAAAAAAAAAHizqAEAPBwzAAAAAAAAAAAA+IDoAAAAAAAAAAAA4AOiAwAAAAAAAAAAgA+IDgAAAAAAAAAAAD4gigDjU9tXROaQY4vMHHr9h7Z/r8/o+9uwRLEcAAAAAAA+un2xgY8WF6BYMDCz/r9EABJ46R37S7e/70BysAPAH/f+7zpQH/PaHs5KBAAAAADAB5fsuCQgz9Uh8Jzxj63HPTA+81ym74eOCLwGZgDgU3uqA8C+13nsAe4pEOQHAAAAAOBz2xcbOLZj4L1goDMws52zCAAAAAAAAAAA+HiYAQA8gX0j/Q+Nvq897eTiBwAAAAAAHxVxD+D10AEAPMBjU/t8tCl2AAAAAAAAAN4eOgCAJ7BvpP++3HM5sqRR8Zf89O+ptk3+OwAAAAAAMCdsO2Zg8Twj9R87EHI8gyA8mFEA3AMdAPhcB7ZHBsOnI/9r4H9vEeA999fAv7s/52eNp/jMAAAAAADgYxoGJm5+f5bI+rSj4ajnRCilpIhQo0YerqZpyt8OZGZ4qx0ENUbzTIsZmEUHAPCKO/zHBunvOmAwAwAAAAAAANzTcwURHhTxrjGNOgAz55JCgdTKwD02PoKDeNWjyhOvf/d9vXEAfQiYH5HfP/t2Cp+5dqdB/j1/e9wGTI8xAAAAAAB45+biG2ZmERF1VkJ9zNxjnzLF0Et/zsc8DjgG3WUAAAAAAAAA3ryIINMBcE+kAMLnOlD0o/trz+59c69Ni/3eNZKfHPwAAAAAAAAPM4qrRD8bYPy3rce6tuM1bzVFEDUA8BroAMDnPpjUdD9p8/99Qf65A8z0oDT3vNfuALirfQ44AAAAAAB8fPtiA+8xLhARxDOAe6ADAJ/zwDfJ8z8X/J8L4E8D/Y/tuX3OA9YxHQ+1eA4AAAAAAPi4UpofET+NHTxXnOIJBkdOX+DONzqdEXBw+fj9Zgy8VM0A4CnQAYBP7ZjR/uOg/x0zAPbe5+57D7wvMfVrrn0AAAAAAPB57IsN7OsYAPBx0AEAvAEP7QmvHQdzz68Hd1IAAQAAAADwue2LDUw7BvZ1CBA/AN4vOgDwcQ9uPhMUP1DEd260//ggWQ+M9YB4zOj6Y4Lz9z2Q1vbvSuFzVw2CaccBB3IAAAAAAD6uYwce7usQqPEHZgwA74+9doFScOC5z4Ho4OseCPrvC4qPKsvvPHZ88Huy9/nE291cAP+uDoDnWv4AAAAAAODtOXZk/74BgocGEI7vf0iM4dDAxOn7P/S+rb/j2M+X7O6OjemA0unj71sT4NDnZaAmnhIzAPBh1Z3zobz+k/s3z/f9z3+slwi439UB8JLvAwAAAAAAvK7HXv8fijHMdQCMH/vYgPehYsUzHQQx9zjb01BYPOr9AW8ZHQDAEzjmQPAcgfi7agAc0wEAAAAAAAA+vueODewZfPlin+/YWgaS9r2p2cAOKZTxEdABgFc96Dx16p9D6X4Ojfw/Jqf/Ux5wH9pePeDU59+VAuiuNsjdBwAAAADAx7cvNnBsXOC1A9/HzDx40eXZx58OpQ4C3gI6APDqO+sHvZY/79S1Q3977AHmqabeHfN6dx3Mn7vDAwAAAAAAvL5jA/1PEbsZD0is7T7XCPppmqHa3qFaBnN/uuvx09RBw8DM2hHgj6sJADwnOgDw4h56MBkH/cc9rXO5/se/j0f97wv8z+X7fypmpohQSumuIsRv+gQAAAAAAADgPlJKRxfhvW8NgLnnRcQQ33mqeMcoBVCtKWDj90NKILwHdADgSR0KZB8T6L7P6P5p8H8u3c9dKYeeagT8XTv8Yw46jMQHAAAAAAAfwThGc2wHwKHYyaEc//sC/9P27iomfFdsx4j04x2jAwDvxlx+/zq6fm4n/hZMe7sf2tMNAAAAAADwHjwkpfKhuMhdHQk164K773QEHKqPeKjjYd8MAOA9oQMAz7ZT3/fY8NjJhVYD+dPR/+Og/3DfJl1PTHe8x+6Qc87THfm+HfzW7/XnsQeIuQPKXQV7AQAAAAAAPoK5GQAPdUwHwXiQqFTiR9O4znQQ6fTvTdPsfIa550+5JjMU/EA2iHS/zwc8Bh0AeFcHjtH/Y/zzudQd/7FT1uYOQHfl+592LAAAAAAAAHwErxHrGMdh6qwAaTc99LQDoA7czDnP1i4A3jM6APCkDtYAOCK//1yqn7vaqzv3STqgmHv+vilfc1PH6v3jKvL3PYhRFAYAAAAAAOB1zY3g35deusaY6AjAR0EHAN6EufQ/s48ppvcN/x/nehv38h6aqjWn7ujNTE3qZwKk++34w2M2jREAAAAAAACe175iwZL21pQcDzKdpgSSNA0szQaKdlICWeLLwKuhAwCvYhrsr4F1D5/tje3/H9P7pyP6x/ffVRx4Lkd/fa3xqH8zU7I0W7Pg4GeMUuugUcMXDgAAAAAA8AxqjKkOwJyO5h/fN43/TE1TOeectzJDMCMA7xEdAHgzO+tjRsrXnfe+wP9c58ExHQBjTdOUW2p2Dia1I4CivQAAAAAAAO/XNB30+H5qNuIjoQMAH9K+au7VtOe29ubW6V0PTfnzng92j1nOAAAAAAAAr6HGbpKXWI/Ld+IV4/jHeBYA8BnQAYAPYzy1684Dw2inP+3RHef7BwAAAAAAwPszHfD4VAMYZ16n3mF3vY+a9YJaAHgNdADgVY3T/uxJ47OV97+m/5kr0DL+/11B/qZphvz+4xkCW895QM7/z2haTAcAAAAAAGDqOTMIDLGdyUyAcUi+1pysI/+bptmKMdW4z7540/h5D3pv044An8RTDoRXiEvhMegAwIc6mExnAcyl/pl2DtTf6YUFAAAAAAB43yzZbjxISZ59GAxab/X3Y1MC3dGRMf2DSdrpWCCQj9dABwA+3o5+Uqyl3lJKQwdAHblee2739fROZw98tJz3HHgAAAAAAMB7dmxsIzVp6AioMwLmOgJSSso5s2DxYdABgHubC4IP6Xv87gD5OOXP9LVGKYBi8nt5bt8bO37OfYq2jDsDAAAAAAAA8PmkJsnCFB57OwLGaaOl3djU8Fr7UyNv1QaYxqKoCYCXRAcAjja343uK16q/Hxv431fsd7qjrjtYM1PbtpvR//3OteaGm6YEmj5/7KN1Hny0GQ0AAAAAAODteUvxlCHuk6RGzU5HQJ0FMFeD8gFtzRYJpiYAXhIdAHjQjnL4/2TE/3SE/77nznQAxDGB//rzPjvglJIW7UKWbHi/qUk7O06C4QAAAAAAAJjaFzOqsat9MwFGKaWj/93Gr0cgHy+BDgA8aAf3mu/n0Hsaj95fLBZD8F+aH/U/fR4AAAAAAAA+j2RJrhLMPxQfmotLHZsaaG9Hgu6XEmhfDUtgdv1mEeAjMjM1TSMzOzgrAQAAAAAAAAA+ImYAfHL3GeE/99g6or4a5yyrgfe7Cv2O7z8m9c++9zLt6WyaRk3TbPW4jh9z11Srz9RrSg8xAAAAAAB4747NFlH/P67/qLSd4npfAeCHZMmYxp+m8bBpSqBhJoBv1688FAe7z+fH58MMAHyYHX3d2U2D/8kSOzoAAAAAAAAAnw4zAHCnt14DYJzvv94Wi4XapqzalozgPwAAAAAAAGaZmZSkRo3CQ9mzUkqKiJ3c/tJxsbKH1gQ4NoZFDQDcBx0A+BA7ajNTSmkY+T9OTbQ1rQsAAAAAAAC4h6Zp5O47aaunRql+tn4HXhMdAHgyNV/aNPf/JG9azO0ox72qd+X+n9t5joP/TdMMFdPZyQIAAAAAAGBqWidyqAuQTBblbymlMsjUTO4+zAqYC/7vi11N611OZwLM1Mg0aX8tAOAh6ADAh9hp1x1ykxrS/gAAAAAAAOBRpoWDx5gBgPeEDgC8a1sj//vUP+xcAQAAAAAA3jK/5+PTs72TYfR/H09qmlILoGa4kLS3HgDwHtABgLex23ffSvnzkOLDNfUPAAAAAAAA8NIeEs8CnhsdAHhSHj6Xwz+mO8J9O8Qa/B9PlTo0raoWAR7f9152zMxWAAAAAAAAH8/2aPnHx1/ufv59X3+uvuT4tSzZkH/fw4fYU9M0WzUD9qX62fd+prMIHhrPAu6DIdN4E8aB/+kNAAAAAAAAeA0140StQVnrUM4F7afxrOnPmgGjvg7wEpgBgHdn3Dvatu2w06UiOgAAAAAAwDtgB/LpxzQ4Pn38fPD8KUbSD68xaiJ5Uo48dALUkfwMXMV7QAcAXsxc+p/a8zm91R3ptDd0Lu3P8PoesoZOAAAAAAAAgI9oE1OaT73zXCyZLEpbdfS+u++kAgLeIjoA8Nw75nEJgK3g/nTnOA3+S5rtCBiP/N86AJiGPGzHHgCeewftB95G89jXP/D3555MRvu0T/u0T/u0T/u0T/u0T/u0T/u0T/u0f6j93fjI9jPSnvDMobjNvhz8U/fpKKhB/WncKVmSy4daAOMOAGk3v/9dKX72DXzd+bz9WwjvPyfZL/AAdADgxUw7AsY/60yA+nPfjrFpmp0dct1ZeriaR4fUn+Fze7CDBgAAAAAAeKSIPsjej8Z/yXiLJZPyJivFuIMg57z9WIr64g2hAwDvTp1qNZ0VUIuyvJ2DUqj2ZdSe2t0PwwEBAAAAAADgKTxX4H0YhNrPApDKINWu6/Y+ZzzKfzyr4D4pg7zv8KgxL2YC4CEoNw127s+MPHAAAAAAAADvXw28j2cBMNofb369JTj5uc3l4b/z8b7/7x6+1YtZ8/9Pc6FNHjP8bVwQeGdF7XeobduqaRq1bTv0oEqbntDUzBcN3vf5Dv390PLauywmj6+57mpOu5332Sd1S0e+7vB+dL/td5pT774HKdqnfdqnfdqnfdqnfdqnfdqnfdqnfdqn/XvHnybxJEtx4P2ne8Vjpp/vqYPy43hV13VDHKvrOuWclXPeeo/TjoFxDGuu86D+PaXtof3TGgH7sl9MZwQ89/LA+8IMALz/ldje9mo85KcDAAAAAAAAgBdEDQC8OzX/f5MapSbJs7/J3Geld9hlloacbZuaAC9frAYAAAAAAACPFxFDJov6c+4xdeR9zYrRNM3OTIFD7YwfN60JAByDDgC82R3pofuHvGvprdcAcOnAW6xT6Q5lGAp7meVM+7RP+7RP+7RP+7RP+7RP+7RP+7RP+7T/crGT7ffneTubwnsYQHnXMiYFD14THQB4FB+lt6n50KLf49Xfx7n/x/eP7xvn/9/XazreaY7zpI13ovfNCff4vfukx9V8+GkmeaRhFsD4AJr7gH/jjzuQHTp8P/fhhfZpn/Zpn/Zpn/Zpn/Zpn/Zpn/Zpn/Zp/1D7PnlAGmUl9wilsK2YzjSdcvJJLcUX7BAYYli+Hdea3oC3ig4AvEmHZgAkK8VR3vwO1vKd3eZupTBPPYhk7S/M4ZMjrpuUDk0VmxyEa3tVnll+tE/7tE/7tE/7tE/7tE/7tE/7tE/7tE/7j2n/IXGgraD/O0x9M41R1bjV3E/gJdEBgHdpSP/zQp0Atad63FQ95FhMY/w++umylFRC+9sHxvLkVj531LzjPcy1dJfxodEmr+P7jtq0T/u0T/u0T/u0T/u0T/u0T/u0T/u0T/sPbH+2uTvi3p5yPzgy9R0XaStQXgf81/fWEBoDjkYHwCf0lkfNH5o6NaQK8jh8ZHkmQ7ORZHsWZQpXJFMrkxQyN8ldYVKktOlQkG8dALcO0JEOHjiP6TP20fse98jvWwv8yI5o2qd92qd92qd92qd92qd92qd92qd92qf9ufbnjGMoJbbvMpnMQu5l6GREltQozGUfPMxf41+T1NZRls/2NIFpMWDgPugA+EQO5daXNqlo9u7MJznYtvOzlfz/4/z+40roczUAqpSSuq6Tu8vdldLrTunayU0Xm4OmhXaC8zsdAVY6Acr0gCx1LtVlm0zrJik07v1OuwflmQ6Ard7y6OshHPmZ8tw64TEcmI/pzad92qd92qd92qd92qd92qd92qd92qd92r87/rQbU7H+zqa+SkqbdxIuKcsiZEoKucwW/c92eM8RPryH6WeYxsWfsutgSN1Ts1G4bdWnrH8/ZsDtOOZVg/k1fpZSGt8XmwjT9mPL57+7RsKhQbN0JHwudAB8Qm9xBkAN/OecZ3eaZqaU0rBT9HClSC+2w9rKnbdvZL65LLwUAo6S/kfRSd1Kus1S9nJESqbUtMqp7MbD+h3vzuvutmNPvMM2D42PKHHg5Wif9mmf9mmf9mmf9mmf9mmf9mmf9mmf9uekmH8NCylF7AyeDBulUDapaZKsaeVhJWOC2xDYL+1vOg0+Qi79PTMAZpc3MwDwGHQA4E3t9KbB/7e0Y3MrvdhzheYtRrMA6s+8VqxvlZe30mop61yNGqlJUmOyJkmpFNIpPcaT/uk4PAvisVXvD834oH3ap33ap33ap33ap33ap33ap33ap33aP7b9FHt+901qhXBXViiiU1gf0k9JzUkra09kzYlSamRNoxwuKcnN61h4RcRmJgGAg+gAwKsYF+/NOSvnLHefDfgP05tq/v8DdQKey3DMsnLwGR/Mas956QTwMuq/Wynf3shvr2Q3KyV3qe8AaNpGTTI1TZ0RkKSHVLJ/bAfJY5ch7dM+7dM+7dM+7dM+7dM+7dM+7dM+7dP+NHiyE0ypHQAuc1cboeyuCJcU8tTI16eKk6x0kqVFCb0kLeTmMt+ka07jAgcADqID4BMZcpbNTC26/3Ejdn6v+f/nAvbj5+z7Wd/j5DV3HjvcZgoBTzsQ9k2Z2vf3atpj7X3Bmzzz8JoeqJWV1D/rTnl5o+72SuubS8XNlXR5rXx5Les6tSkpm+RNUiQbphQ8ZLbDYztBHjvDgvZpn/Zpn/Zpn/Zpn/Zpn/Zpn/Zpn/Zp/642G5ksmawf+BjhCi+xHTeps1AsFmrPf9Hpt29qv34refZPTJZCffqEEgKKkj3BJjMadvod7Ok+/xCT8pnY1OjmvsnLP61tSeoevCY6APDmzRQafvU6BsOBpH8bbn2BYHepW6u7vdH65lqry5/S5aXi8kr555X86kqRXd5YmeZmJefdww4E/sDlkJ7oAET7tE/7tE/7tE/7tE/7tE/7tE/7tE/7b7/9h8Yd0mxs5li1zZrwoKbt8QhFuDysdADI5KenOvvtD/l//KdOs+tEUkqNvJUiNUPgv9Rc3H5vAO5GBwBe1TStz/igMjdDYKtnNfqc+q/13qVhylkT/fvMWb5eK1Zr+c2Nlhc/5Rc/pJ8/1f38qe7iUt51ish98L+kFBpmTdj93sFjTgBS9MWVH9qXYi73x50ATQsq3Ou90D7t0z7t0z7t0z7t0z7t0z7t0z7t0/7B9uvAQ7eHv/+HdgCUuochU62BmPrgf8jD1CUpW1J79ovkprZplFKj5uRU6eSrrN2M7o9kSt6/p9cdF3qUuWW2L/U1MwTwnOgAAI455MUm1c/4gFnTzoWVXzy7Irsid2pcytfX6q6u5BcXip9XypdXSt5J5rLIUoRShKRSAGfcfx07+36fOZr4w08AJJmSjn8FnzlI+d6Tl/0nFuMREGnrc959PkP7tE/7tE/7tE/7tE/7tE/7tE/7tE/7x7c/en5KD0ibnx4cf/D+6Vkl6N1YyPsgd7gpy5QjFJakxana9oua1a3i+kZxfqt8daPF2TdZcyprkyLp4QMY35DxYNdDaayBp0IHwCcyN6J+alrVfVwl3vud/Vz+/33t7RvZX/OiTesFTF/v2B7mY3eah3amO3+v+d1q8L/POefa1Jux/pZVAvuKTvJQK1Mr0/r2VuvLS6Xbay1//q3ka0muJC958PqP2CTfe7h3U3nt6TJ+5AiEOPLYMhQ3nt4/f1qw+z63iiRvt2+0T/u0T/u0T/u0T/u0T/u0T/u0T/u0/wztj2MMPtPO8fGD+4amS3jFh/Q/eRx3iqTsoeU6q1mc6Osvv8uvrpXOzrVw11kkRQ6lVUgLV+ojLx7N0AkwjV+lFwyem9lODctxXKvGuVJKO48zM+Wc1TTN1n01fjZTyzJsJphV26p/qjG7VOss9PGi6XLC50QHAHDfHb3GWfTGB4AkS6awVAL7cp2YdJs7+WoprZZaXv1QK6lpSpX7RqYkU2oaWX+U9lGgvx64Xeqnt/nuDj/um/du8xr3nv5nvtvj3ref9rTipsnUvNFnCNqnfdqnfdqnfdqnfdqnfdqnfdqnfdp/0vZnBhAm961nHjea/iFZB8bxBh9mDgxxaC9DIlNnslUnC5Ot1jJbSd1ayUONlYB/khQhWSR5NNIHiGWPCwW3bbsd3wGeCR0AeFXTiunTnd50BzhXM+Atqb3Akfpe3fVyuMV6pRSupFyC/SnkMplMMlNTK8SPuuGtP2ja+B7zoSc3NaX68EOXRbrv80JKo2l/pSc5pm+7XxbbP59oCSvtnMg8vP145c9P+7RP+7RP+7RP+7RP+7RP+7RP+7T/9O3vxlXK823zPu55rR7x8M6APuS/9X7DQm1KZeS+u8xD8pD19QpL3oSkZO3waUrM5f3EvOosgGncaF/sy92HmQHAU6IDAM/qXfdgjt66xXy6nDT34Pq3cLl3/W0l+VJfz07UhpdR/n0RnpKFP+/0q++Mzrc9B1vz0iV+tPTABbI7+mBraqJtRhDUToswDSmTHtv+XLWCl2z/tT8/7dM+7dM+7dM+7dM+7dM+7dM+7dP+/drffd37TUV46PsfxzFK/GPc4WBRAv+NhVLfKZFrXCSFlJIilZoJoQdkL3iheFe9ufswYHUuwJ9S2kr1U9VUQEMan5m0Qf1rzaYBAo5FB8AnUnc00/xjz7kznPs5zYt26D2P/193hNN8a0//5ic/j0zU5+ayJkbvMWQpD7e2NTURSqmWDx6l4znYmz7u+d9+o5Ye8uHUT6s7eg3aHWUwqUFQX61O7fPZURDHr3PbJzyxO0XR9Kj2X/vz0z7t0z7t0z7t0z7t0z7t0z7t0z7tP1/748vmqMGa+wR2Rjnk+/RDR36O8n76qolm8uzb8ZOQmtZkSSX4by41IW9C0UrNSZI1Jk+uMFdKoeg/zWz9ghcMj09rXN6VqaKm/Bl3AoxfZ3pfnQUwfi1i/3gsOgDwVDu9GO/s6g5wnNtsXPh3vLO8KwXQ3I7ztVIAWfS96aP97lwtgNHRWZai7wQoN1nXP7rcNq+VFHtHuG8tgUd+iul4gHseRHZmITzkIPSIzzBtP9Ij23/tz0/7tE/7tE/7tE/7tE/7tE/7tE/7tP8c7c9fex8fS059UKJPQTw8Me73HvrPYcOIviRFKDVJkZr+DfXvNYWsbWSt1J4tFCcmb0JKJu9nPdgbSTQxjk+N/z9n7v76vPEg13G8qwb9RzMKov+d3gDcGx0AeDLT/GXTDoBp0H/8/2nnweyhp+8tHU+tCo/nrWh+35dO1t+k6PO8bVIH1QNfV36zcWeC77Q1TBLYus+2TwLuHQCPA7/f5yQiKZrYfr+jxTauXfDQSYM7IxfCttrfd+S3yfPT0cvjfp/fEu3TPu3TPu3TPu3TPu3TPu3TPu3T/lts/y3EDzafw8YdCBZKkkwl13+WhvcaKaRGspNGtkjyJimS9TUIHpmS6A3FzsapgvbNAgCeCh0AeIqdV4yD/+MUPymlvQH9++wY6+u+6uecBuOPOsSlySNrvr4a8E9brzuOZ7tJs8f3eO0D3nz7PslB+NLtv/bnp33ap33ap33ap33ap33ap33ap33af1PtxzsOmFuJqZiZPKIUDvb4MOlwxjUBxjMBptkxGPCPp0AHwCczLUYyV5zkOdo7dP++Hd3s4S+lTS2A5xr9P5nZNg7Sp9j0wcee5t2STEmKtr9NOgHq77Z7UE9HfxUP6RB53ME/Ju3bzue+6/GH2z84lW/8d/Od9vZ1QNhznPzQPu3TPu3TPu3TPu3TPu3TPu3TPu2/1fbH78H8yOt8baUqfiy38Qx+H72ntPnZFy+Wp5J6OZLCkjovsxpylPQC43jRewqK76theddnMLOhIDAdAXgKiUWAt2wuRdCb2HDimNxzk4PaoYNC3Cf4/xY231duP2if9mmf9mmf9mmf9mmf9mmf9mmf9mn/4HNe4f271bjBfNsx03GxNXQyZ3mNB7m979kMD12Gr5wJAx8HMwDwbr1E72c8oIm+vrvcpNg62E0PVuX3xxWwed0DYLyxdcKN9mmf9mmf9mmf9mmf9mmf9mmf9mmf9ncv4PfED175c6QosYXoB1nWW4z/bn3s5BMMgmekP54DHQB4UY8dyT8tLPxmP6ck2zq4Tv+fXihf/rMfql95QdM+7dM+7dM+7dM+7dM+7dM+7dM+7dP+m48dhPakIiqZE1Kf/ufjfOZnWg0i6CTAvdEBgBfdSc3dN77VAsKHHmtmSvb6B4JaD+DhpQjSo4bR+xOnRXruTolDKY7iwPvJh54AAAAAAAB2vHTQuFzPbwL+23GGNNwsSq7/IdgfSaFGWSaLLOtjP02NASWbDQW81KfzeN5BqeOc/7UGQK2ZOa7jmRKdIzgeHQB4UQ+ZATDe+b21WgB7DnOTGwAAAAAAwGdTYyKTAsB4sIgIYwoA7okOALz2jmsY9T8e/b9vBsCYpbe5v6sV3tkfAwAAAAAAPI23FAeaZrSoca3pyPynGMg6l/ZnPFgWOIRuN7x572PUPwAAAAAAAB7KVQr+AnhazADA0ZKlrVxnNSg/7ukc/z7++9z9tWd039+nQf+7OgLq/S+dAy36yvSuUqa+se1cdBEhj1D4qFfYQ279o174wJbiYY87tiZAiqd5f7U958APAAAAAMCjTeMpw/X29Dp+z3V9uudI80PX8xbbbc093iOkCLWNKfp4S7PnfcSB92fPsCxrJovx/XOzAOpjpU3c6pgR/OPn1MdN0//sfK/arlHQqDm6PXxczADAuzhIMQMAAAAAAADg83EWAfAozADA6+7EJ3n/D80AeA+SlZ7pRK8qAAAAAADAk7Bke2covLS5/P/jmQHDezabzeF/rH0zBhjRj/ugAwBv3nSaFAAAAAAAAJ5Z9HEYe+wY/BrP8T1tpMnjADwlOgCAVzc6wB3qyY69zzyKHflOXA9rx47/pHe+wPR1ji0CZGSKAgAAAADgoKOu8y1tLtYfer1tkuSl5p+pf50kV5q8i00ngFtSqNzG4YDktnPh73viCC++PEc1LoF3ub0DeMhBzjXbu73vfgAAAAAAgDch7fn/Q57fi3Tv1yoDApMIYQIPxwwA4CUMQf+3Hfj3d/769zWdWXDfGQQ8n+fzfJ7P83k+z+f5PJ/n83yez/N5/nt8PoDPg+4z4Nn57u/GDAAAAAAAAPCJPDgjApkUgMdgBgAepOY1i/4/42rn4wrok8fuvb8+v97qa44f5+7bj/MoFeDfhf5gZT7Km+eSmpf93g4srjqC4KEjA459/ce+znO1z/N5Ps/n+Tyf5/N8ns/zeT7P5/k8n+d/huc/fkzwY54/zpIwrUbok9vdHyr1d5ltv8pLMLOj7gNeGzMAgJdGDQAAAAAAAPDhpT7v/x1snCWBWAnwHJgBADyneiAbDmi+/bc35rlzAr52zsHHts/zeT7P5/k8n+fzfJ7P83k+z+f5PJ/nf4bn42nUGQE1uwXwGugAwO5BwtkpAQAAAAAAAHPGaazHqa3nHjdW012nlO58bal0Hri7UkqKiPp7mJlSSnTx4Gh0AGCzgyHw/wwLNW3flDTMAog0MwuArFwAAAAAAOCtuV+8IsUo/qEkvyMLgpmpBLVt+L8lK4n9+xH0SfN1DV5jpsOhmpb1M0lSzllN0wz3jQL5w/3T162PG78O8Bh0AGCHx2annIyA9NMfKZLEcgUAAAAAAB/atMDvxzGdATDtAKjGwfyIGEb+3xXYn5s1cNeMAeDYLRG41w7uOdCrCQAAAAAAgI9gHOcadwIAL40OAAAAAAAAAABPzPURR/8D7w0pgD65oQeyz/8/Tv8z9/voeVtdliml2YIn950xMH5sSkk5562/Tac8TWcNTNt6O7MK+vz/WznwZtiBA2Pcr8/O6VkGAAAAAAA7Y4C34wXpnvETOxBuiK34xvN1Alhs6gA8VytD7v5kSr5ZjtMCwHN5+8dxrJr/v/481Ob0tcZxsWlb09cjpTfu2voBvMRmNxQEZhMEAAAAAAB4KGPsI3Anoo+4l75H81l2rdQAAAAAAAAAAICnQwcAwGYGAAAAAAAA4AMiMgm8BFL+AAAAAACADy6s3Cy2U/OkKLd9vwN4PkQjAQAAAAAAAAD4gFoWAfACzFXq0TvLAgAAAAAAfEh11H9Myjy6STJJMfodwIugAwB4dr77+3DQMzERBwAAAAAAvBdG6h7gXaEDAHgR/eh/86G3e1bQGQAAAAAAAF7XoSB/2jOSPxjZD7w5RBuBFz+KkgoIAAAAAAAAwPNjBgDwnMy3b+PAv7mkhmUEAAAAAAA+lK2ZAcwKAF4VHQAAAAAAAAAA3qWwu7MtA58dHQDAsx6F0vZNScMsgEj0ggMAAAAAgA8nbUXkk9welwrZJdlcEIWKxMDh7ZFFALywoSMAAAAAAAAAdyOOAjx2CwLwTMxMyUxmJksM9wcAAAAAAADwcugAAAAAAAAAAPBq9gUoGUoJPB41AD45M9va0ya/u08oSm61Yf8bEXuTraWU1HXdVls55yd9/9Pmh8/z1Mtn1FZElAoze3iEIkLusX0oG+oA3JH37lBOvEg7bQEAAAAAANztUA7+7TjHNOxh03jEnrBITclfnu99nGO37RTaVO6N7UfUv40fsld9o2+gp2AuJuXuSikNf4uIki1idN/Wx+n/Xl+v/j5+vlRibsCxWFuA19jshjoAbIIAAAAAAAAW81GSFNOiwgDug+gj8JwHr5Rkqa8BYGxuAAAAAAAAAF4OEUnguQWbGQAAAAAAwEO47U85BOAwagAAL2Kc8sdZHAAAAAAA4NNIo3z/0sMiI3d1Akz/9FxDMT0273ycw38uX//s+zR6MvAK2x+LAAAAAAAAAMDTSmRFAN7Glgjg+fnoBgAAAAAAAADPjxRAwHOzadDfy9y0kMp/6IcDAAAAAAAA8PToAABegvnmFnc8jqlxAAAAAAAAdxpqClj5j+n1cuunlOTuR+f3pw4AXnwdZREAL8xIBQQAAAAAAHAc4ijAYzADAHiRg9RMDQBzSQ2LCAAAAAAA4BALlgHwAMwAAB67EcX2T45JAAAAAAAAAN4CZgAAj2AhhfXB//5nhJR1bO9aEv1wAAAAAADg40p6ihQ+6Q0OtiSfP97LFgjgGYQzDQAAAAAAAOAxGDoJPH4bAvDMzNjUAAAAAAAAALwsopLAU21MkwH/EVSoBwAAAAAAAPB6qAHwyUWUqHVNV+MHgtYRoahPOoKZbdqIUEpJ7v7mPv99l5XV501zvXmUz2kmj1Ajk5kpmSn65SEyAwEAAAAAgA/PJXM9Rf7/KetjK2E7LUp6+hHPNdd/GmV46GNkcvfh/+PHm5lS2n78+Of4MeP7pu2OX6PeFxFH1R8ID1kyahV8cswAAJ7goJMmv5skDyL9AAAAAAAAAF4PHQDAU29UMz2r9LQCAAAAAAAAeGl0AABPZBriD2YAAAAAAAAAAHhF1ADAs3H3IZ/ZRw2Gm7ZT+pvZUBeg5P9vZNbKrFGyRmaNpFweHGm31wAAAAAAAAA7LOaCKPPxpmnVAUZA4zNj/QdeWiQ2PQAAAAAA8MGlPgbySPFErwN8UswAAB5zDJq705LMTM7ofgAAAAAAgCdBomXgYeg+Ax57ALIytWw4EFm5DwAAAAAAAABeEzMAgAeoAf5xnD/ClRVK4YoIRYSyQhGuCJO7KdykiP6JSeGhsCi1AwAAAAAAAHA07yMzRFWA/ZgBADzVQcc2h5/dcjOTzY7cdQAAAAAAAAe5iTTLwCMwAwB4hDoTwE2yKL/X+8pP6s4DAAAAAAA8Fp0AwMMQjQQey7zcdg9NMrMhHVCyptzN6H8AAAAAAAAAL4BIJPAI1o/wTyFJLguXvAT85aUs8Hrdab3KKjn/TWbNsOlZMjUypaivAQAAAAAA8JEQfgTYAoEPZVMDwN21Xmetu04558kmRy0AAAAAAAAAAM+H6CPwhGq6H+9/rtdrdd1S3XqtrutkVmYAJDMlI3kdAAAAAAAAgOdDBwDwaGXEf5q5P+eVwkPr
