@@ -1,0 +1,314 @@
+name: Build APK
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/my/bug/
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "Bug"
+          include ":app"
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id "com.android.application" version "8.7.3" }
+          android {
+              namespace "my.bug"
+              compileSdk 35
+              defaultConfig {
+                  applicationId "my.bug"
+                  minSdk 26
+                  targetSdk 35
+                  versionCode 1
+                  versionName "1.0"
+              }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <application android:label="Мой жук">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".BugService" android:exported="false"
+                      android:foregroundServiceType="specialUse">
+                      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="floating pet chosen by the user"/>
+                  </service>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/my/bug/MainActivity.java <<'EOF'
+          package my.bug;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.view.Gravity;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+
+          public class MainActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setGravity(Gravity.CENTER);
+                  Button start = new Button(this);
+                  start.setText("Выпустить жука");
+                  start.setOnClickListener(v -> {
+                      if (!Settings.canDrawOverlays(this)) {
+                          startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                  Uri.parse("package:" + getPackageName())));
+                      } else {
+                          startForegroundService(new Intent(this, BugService.class));
+                          moveTaskToBack(true);
+                      }
+                  });
+                  Button stop = new Button(this);
+                  stop.setText("Убрать жука");
+                  stop.setOnClickListener(v -> stopService(new Intent(this, BugService.class)));
+                  box.addView(start);
+                  box.addView(stop);
+                  setContentView(box);
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+                  }
+              }
+          }
+          EOF
+          cat > app/src/main/java/my/bug/BugView.java <<'EOF'
+          package my.bug;
+
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.graphics.Paint;
+          import android.view.View;
+
+          public class BugView extends View {
+              private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+              float step = 0;
+
+              public BugView(Context c) { super(c); }
+
+              @Override
+              protected void onDraw(Canvas c) {
+                  c.scale(getWidth() / 100f, getHeight() / 100f);
+                  float swing = (float) Math.sin(step) * 6;
+                  p.setStyle(Paint.Style.STROKE);
+                  p.setStrokeCap(Paint.Cap.ROUND);
+                  p.setStrokeWidth(5);
+                  p.setColor(0xFF3A2416);
+                  for (int i = 0; i < 3; i++) {
+                      float y = 45 + i * 17;
+                      float s = (i % 2 == 0) ? swing : -swing;
+                      c.drawLine(30, y, 9, y + s, p);
+                      c.drawLine(70, y, 91, y - s, p);
+                  }
+                  c.drawLine(42, 22, 30, 7 + swing / 3, p);
+                  c.drawLine(58, 22, 70, 7 - swing / 3, p);
+                  p.setStyle(Paint.Style.FILL);
+                  c.drawCircle(50, 29, 15, p);
+                  p.setColor(0xFFFF8A1F);
+                  c.drawOval(23, 34, 77, 93, p);
+                  p.setColor(0xFF3A2416);
+                  p.setStrokeWidth(3);
+                  c.drawLine(50, 36, 50, 91, p);
+                  c.drawCircle(37, 55, 5, p);
+                  c.drawCircle(63, 70, 5, p);
+                  p.setColor(0xFFFFFFFF);
+                  c.drawCircle(44, 27, 4, p);
+                  c.drawCircle(56, 27, 4, p);
+              }
+          }
+          EOF
+          cat > app/src/main/java/my/bug/BugService.java <<'EOF'
+          package my.bug;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.graphics.PixelFormat;
+          import android.os.Build;
+          import android.os.Handler;
+          import android.os.IBinder;
+          import android.os.Looper;
+          import android.util.DisplayMetrics;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.WindowManager;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.Toast;
+          import java.util.Random;
+
+          public class BugService extends Service {
+              private WindowManager wm;
+              private BugView bug;
+              private LinearLayout menu;
+              private WindowManager.LayoutParams pos;
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private final Random random = new Random();
+              private int size;
+              private float targetX, targetY, downX, downY;
+              private int startX, startY;
+              private boolean held, moved;
+
+              @Override
+              public IBinder onBind(Intent i) { return null; }
+
+              private WindowManager.LayoutParams params(int w, int h) {
+                  WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h,
+                          WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+                  lp.gravity = Gravity.TOP | Gravity.LEFT;
+                  return lp;
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int id) {
+                  NotificationChannel ch = new NotificationChannel("bug", "Жук",
+                          NotificationManager.IMPORTANCE_LOW);
+                  getSystemService(NotificationManager.class).createNotificationChannel(ch);
+                  Notification n = new Notification.Builder(this, "bug")
+                          .setContentTitle("Жук гуляет по экрану")
+                          .setSmallIcon(android.R.drawable.star_on).build();
+                  if (Build.VERSION.SDK_INT >= 34) {
+                      startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                  } else {
+                      startForeground(1, n);
+                  }
+                  if (bug == null) show();
+                  return START_NOT_STICKY;
+              }
+
+              private void show() {
+                  wm = getSystemService(WindowManager.class);
+                  size = (int) (72 * getResources().getDisplayMetrics().density);
+                  bug = new BugView(this);
+                  pos = params(size, size);
+                  pos.x = 100;
+                  pos.y = 300;
+                  targetX = pos.x;
+                  targetY = pos.y;
+                  bug.setOnTouchListener((v, e) -> {
+                      if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                          held = true;
+                          moved = false;
+                          downX = e.getRawX();
+                          downY = e.getRawY();
+                          startX = pos.x;
+                          startY = pos.y;
+                      } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                          float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
+                          if (Math.abs(dx) + Math.abs(dy) > 20) moved = true;
+                          if (moved) {
+                              pos.x = startX + (int) dx;
+                              pos.y = startY + (int) dy;
+                              wm.updateViewLayout(bug, pos);
+                          }
+                      } else {
+                          held = false;
+                          targetX = pos.x;
+                          targetY = pos.y;
+                          if (!moved && e.getAction() == MotionEvent.ACTION_UP) toggleMenu();
+                      }
+                      return true;
+                  });
+                  wm.addView(bug, pos);
+                  handler.post(walk);
+              }
+
+              private final Runnable walk = new Runnable() {
+                  @Override
+                  public void run() {
+                      if (!held && menu == null) {
+                          DisplayMetrics m = getResources().getDisplayMetrics();
+                          float dx = targetX - pos.x, dy = targetY - pos.y;
+                          float dist = (float) Math.hypot(dx, dy);
+                          if (dist < 8) {
+                              if (random.nextInt(40) == 0) {
+                                  targetX = random.nextInt(Math.max(1, m.widthPixels - size));
+                                  targetY = random.nextInt(Math.max(1, m.heightPixels - size * 2));
+                              }
+                          } else {
+                              pos.x += Math.round(dx / dist * 6);
+                              pos.y += Math.round(dy / dist * 6);
+                              bug.setRotation((float) Math.toDegrees(Math.atan2(dy, dx)) + 90);
+                              bug.step += 0.8f;
+                              bug.invalidate();
+                              wm.updateViewLayout(bug, pos);
+                          }
+                      }
+                      handler.postDelayed(this, 30);
+                  }
+              };
+
+              private void toggleMenu() {
+                  if (menu != null) {
+                      wm.removeView(menu);
+                      menu = null;
+                      return;
+                  }
+                  menu = new LinearLayout(this);
+                  menu.setOrientation(LinearLayout.VERTICAL);
+                  for (String name : new String[]{"Написать", "Голос", "Скриншот", "Закрыть меню", "Убрать жука"}) {
+                      Button b = new Button(this);
+                      b.setText(name);
+                      b.setOnClickListener(v -> {
+                          if (name.equals("Убрать жука")) {
+                              stopSelf();
+                          } else {
+                              if (!name.equals("Закрыть меню"))
+                                  Toast.makeText(this, "Добавим в следующей версии", Toast.LENGTH_SHORT).show();
+                              toggleMenu();
+                          }
+                      });
+                      menu.addView(b);
+                  }
+                  WindowManager.LayoutParams lp = params(WindowManager.LayoutParams.WRAP_CONTENT,
+                          WindowManager.LayoutParams.WRAP_CONTENT);
+                  lp.gravity = Gravity.CENTER;
+                  wm.addView(menu, lp);
+              }
+
+              @Override
+              public void onDestroy() {
+                  handler.removeCallbacksAndMessages(null);
+                  if (menu != null) wm.removeView(menu);
+                  if (bug != null) wm.removeView(bug);
+                  super.onDestroy();
+              }
+          }
+          EOF
+      - name: Build
+        run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
